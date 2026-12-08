@@ -38,6 +38,7 @@ private:
     struct entry {
         entry(std::string share_name, session_state<Sp>& ss, std::chrono::time_point<std::chrono::steady_clock> tp);
 
+        std::string const& username() const;
         std::string const& client_id() const;
         std::string share_name;
         session_state_ref<Sp> ssr;
@@ -50,7 +51,8 @@ private:
         mi::indexed_by<
             mi::ordered_unique<
                 mi::tag<tag_cid_sn>,
-                mi::key<&entry::client_id, &entry::share_name>
+                // A session is identified by the pair of username and client_id.
+                mi::key<&entry::username, &entry::client_id, &entry::share_name>
             >,
             mi::ordered_non_unique<
                 mi::tag<tag_sn_tp>,
