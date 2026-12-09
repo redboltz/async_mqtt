@@ -19,7 +19,7 @@
 #include <broker/endpoint_variant.hpp>
 #include <broker/broker.hpp>
 
-BOOST_AUTO_TEST_SUITE(ut_peer_reset)
+BOOST_AUTO_TEST_SUITE(st_peer_reset)
 
 namespace am = async_mqtt;
 namespace as = boost::asio;
