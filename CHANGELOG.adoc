@@ -3,6 +3,9 @@
 = History
 
 
+== 10.3.2
+* Fixed subscription identity in the broker. Subscriptions (both non shared and shared) are now identified by username and client_id.
+
 == 10.3.1
 * Fixed malformed packet treatment for v5 (connack, puback, pubrec, pubrel, pubcomp). #457
 * Fixed packet_id related collection clean up process on sending publish error. #454

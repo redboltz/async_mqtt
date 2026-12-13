@@ -41,6 +41,36 @@ namespace as = boost::asio;
 
 #if defined(ASYNC_MQTT_USE_TLS)
 
+// Convert ASN1_STRING to UTF-8 std::string.
+// This works on OpenSSL 1.1.x, 3.x, and 4.x without deprecated functions.
+inline
+std::string asn1_string_to_utf8(ASN1_STRING const* asn1) {
+    std::string ret;
+    if (!asn1) return ret;
+    unsigned char* utf8 = nullptr;
+    int len = ASN1_STRING_to_UTF8(&utf8, asn1);
+    if (len > 0) {
+        ret.assign(
+            reinterpret_cast<char const*>(utf8),
+            std::min(static_cast<std::size_t>(len), am::max_cn_size)
+        );
+    }
+    OPENSSL_free(utf8);
+    return ret;
+}
+
+// Get the first entry of the subject DN that matches obj.
+// Return empty string if not found.
+inline
+std::string get_subject_field(X509* cert, ASN1_OBJECT const* obj) {
+    X509_NAME const* name = X509_get_subject_name(cert);
+    int idx = X509_NAME_get_index_by_OBJ(name, obj, -1);
+    if (idx < 0) return std::string{};
+    X509_NAME_ENTRY const* entry = X509_NAME_get_entry(name, idx);
+    if (!entry) return std::string{};
+    return asn1_string_to_utf8(X509_NAME_ENTRY_get_data(entry));
+}
+
 inline
 bool verify_certificate(
     std::string const& verify_field,
@@ -70,9 +100,7 @@ bool verify_certificate(
             for (int i = 0; i != san_count; ++i) {
                 const GENERAL_NAME* current_name = sk_GENERAL_NAME_value(san_names, i);
                 if (current_name->type == GEN_DNS) {
-                    unsigned char const* dns_name = ASN1_STRING_get0_data(current_name->d.dNSName);
-                    int len = ASN1_STRING_length(current_name->d.dNSName);
-                    verify_field_value.assign(reinterpret_cast<char const*>(dns_name), static_cast<std::size_t>(len));
+                    verify_field_value = asn1_string_to_utf8(current_name->d.dNSName);
                     ASYNC_MQTT_LOG("mqtt_broker", info) << "[clicrt] " << verify_field << ":DNS:" << verify_field_value;
                     *username = verify_field_value;
                     break; // the first SAN entry is used
@@ -83,21 +111,13 @@ bool verify_certificate(
     }
     else {
         // Extract from Subject DN using provided field (e.g., "CN")
-        X509_NAME* name = X509_get_subject_name(cert);
         auto obj = std::unique_ptr<ASN1_OBJECT, decltype(&ASN1_OBJECT_free)>(
             OBJ_txt2obj(verify_field.c_str(), 0),
             &ASN1_OBJECT_free
         );
 
         if (obj) {
-            verify_field_value.resize(am::max_cn_size);
-            int size = X509_NAME_get_text_by_OBJ(
-                name,
-                obj.get(),
-                &verify_field_value[0],
-                static_cast<int>(verify_field_value.size())
-            );
-            verify_field_value.resize(static_cast<std::size_t>(std::max(size, 0)));
+            verify_field_value = get_subject_field(cert, obj.get());
             ASYNC_MQTT_LOG("mqtt_broker", info) << "[clicrt] " << verify_field << ":" << verify_field_value;
             *username = verify_field_value;
         }

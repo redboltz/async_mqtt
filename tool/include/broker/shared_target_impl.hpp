@@ -23,8 +23,12 @@ inline void shared_target<Sp>::insert(
 ) {
     std::lock_guard<mutex> g{mtx_targets_};
     auto& idx = targets_.template get<tag_cid_sn>();
-    auto it = idx.lower_bound(std::make_tuple(ss.client_id(), share_name));
-    if (it == idx.end() || (it->share_name != share_name || it->client_id() != ss.client_id())) {
+    auto it = idx.lower_bound(std::make_tuple(ss.get_username(), ss.client_id(), share_name));
+    if (it == idx.end() ||
+        it->share_name != share_name ||
+        it->client_id() != ss.client_id() ||
+        it->username() != ss.get_username()
+    ) {
         it = idx.emplace_hint(it, force_move(share_name), ss, std::chrono::steady_clock::now());
 
         // const_cast is appropriate here
@@ -52,12 +56,13 @@ inline void shared_target<Sp>::erase(
 ) {
     std::lock_guard<mutex> g{mtx_targets_};
     auto& idx = targets_.template get<tag_cid_sn>();
-    auto it = idx.find(std::make_tuple(ss.client_id(), share_name));
+    auto it = idx.find(std::make_tuple(ss.get_username(), ss.client_id(), share_name));
     if (it == idx.end()) {
         ASYNC_MQTT_LOG("mqtt_broker", warning)
             << "attempt to erase non exist entry"
             << " share_name:" << share_name
             << " topic_filtere:" << topic_filter
+            << " username:" << ss.get_username()
             << " client_id:" << ss.client_id();
         return;
     }
@@ -79,7 +84,7 @@ inline void shared_target<Sp>::erase(
 ) {
     std::lock_guard<mutex> g{mtx_targets_};
     auto& idx = targets_.template get<tag_cid_sn>();
-    auto r = idx.equal_range(ss.client_id());
+    auto r = idx.equal_range(std::make_tuple(ss.get_username(), ss.client_id()));
     idx.erase(r.first, r.second);
 }
 
@@ -116,6 +121,11 @@ inline shared_target<Sp>::entry::entry(
       ssr { ss },
       tp { force_move(tp) }
 {}
+
+template <typename Sp>
+inline std::string const& shared_target<Sp>::entry::username() const {
+    return ssr.get().get_username();
+}
 
 template <typename Sp>
 inline std::string const& shared_target<Sp>::entry::client_id() const {

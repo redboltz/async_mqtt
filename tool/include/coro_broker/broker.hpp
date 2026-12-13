@@ -1165,14 +1165,14 @@ private:
             std::shared_lock<mutex> g{mtx_subs_map_};
             subs_map_.modify(
                 topic,
-                [&](std::string const& /*key*/, subscription<epsp_type>& sub) {
+                [&](subscriber_id const& /*key*/, subscription<epsp_type>& sub) {
                     if (sub.sharename.empty()) {
                         // Non shared subscriptions
 
                         // If NL (no local) subscription option is set and
                         // publisher is the same as subscriber, then skip it.
                         if (sub.opts.get_nl() == sub::nl::yes &&
-                            sub.ss.get().client_id() ==  source_ss.client_id()) return;
+                            sub.ss.get().is_same_session(source_ss)) return;
                         pub_deliver.emplace_back(
                             source_ss.get_executor(),
                             [sub, auth_users, &matched, &deliver] () mutable -> as::awaitable<void> {

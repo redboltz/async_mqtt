@@ -395,9 +395,12 @@ struct session_state : std::enable_shared_from_this<session_state<Sp>> {
         auto handle_ret =
             [&] {
                 std::lock_guard<mutex> g{mtx_subs_map_};
+                // The key is the session identity (username and client_id).
+                // client_id is not enough because sessions that have the
+                // same client_id but different usernames are different.
                 return subs_map_.insert_or_assign(
                     force_move(topic_filter),
-                    client_id_,
+                    get_subscriber_id(),
                     force_move(sub)
                 );
             } ();
@@ -433,8 +436,12 @@ struct session_state : std::enable_shared_from_this<session_state<Sp>> {
         std::lock_guard<mutex> g{mtx_subs_map_};
         auto handle = subs_map_.lookup(topic_filter);
         if (handle) {
-            handles_.erase(*handle);
-            subs_map_.erase(*handle, client_id_);
+            // Erase the handle only if this session has the subscription.
+            // The handle is shared by all sessions that subscribe the same
+            // topic filter.
+            if (subs_map_.erase(*handle, get_subscriber_id()) != 0) {
+                handles_.erase(*handle);
+            }
         }
     }
 
@@ -442,7 +449,7 @@ struct session_state : std::enable_shared_from_this<session_state<Sp>> {
         {
             std::lock_guard<mutex> g{mtx_subs_map_};
             for (auto const& h : handles_) {
-                subs_map_.erase(h, client_id_);
+                subs_map_.erase(h, get_subscriber_id());
             }
         }
         handles_.clear();
@@ -577,6 +584,21 @@ struct session_state : std::enable_shared_from_this<session_state<Sp>> {
 
     std::string const& get_username() const {
         return username_;
+    }
+
+    /**
+     * @brief Get the identity of this session as a subscriber.
+     * A session is identified by the pair of username and client_id.
+     */
+    subscriber_id get_subscriber_id() const {
+        return subscriber_id{username_, client_id_};
+    }
+
+    /**
+     * @brief Check that rhs is the same session as this session.
+     */
+    bool is_same_session(session_state const& rhs) const {
+        return username_ == rhs.username_ && client_id_ == rhs.client_id_;
     }
 
     void inherit(
