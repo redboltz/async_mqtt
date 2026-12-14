@@ -27,6 +27,7 @@ list(APPEND check_PROGRAMS
     st_invalid.cpp
     st_offline.cpp
     st_order.cpp
+    st_peer_reset.cpp
     st_pub.cpp
     st_retain.cpp
     st_reqres.cpp
@@ -68,6 +69,7 @@ endif()
 foreach(source_file ${check_PROGRAMS})
     get_filename_component(source_file_we ${source_file} NAME_WE)
     add_executable(${source_file_we} ${source_file})
+    target_include_directories(${source_file_we} PRIVATE ../../tool/include)
     target_link_libraries(${source_file_we} async_mqtt_iface)
     target_compile_definitions(
         ${source_file_we}

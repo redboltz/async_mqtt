@@ -147,6 +147,11 @@ struct stream_impl<NextLayer>::stream_write_packet_op {
     ) {
         auto& a_strm{*strm};
         if (ec) {
+            // After a failed write, asio waits for the reactor before writing to the socket
+            // again. A reset socket reports no further edge-triggered events, so queued writes
+            // would never complete. Close it to let them fail with connection_reset instead.
+            error_code close_ec;
+            a_strm.lowest_layer().close(close_ec);
             a_strm.write_queue_.stop_work();
             as::post(
                 a_strm.get_executor(),
