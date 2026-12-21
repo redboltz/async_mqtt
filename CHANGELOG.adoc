@@ -4,7 +4,8 @@
 
 
 == 10.3.2
-* Fixed subscription identity in the broker. Subscriptions (both non shared and shared) are now identified by username and client_id.
+* Fixed queued sends never completing after a write error. The endpoint is now closed from the top layer on any write error (including cancel). #460, #461
+* Fixed subscription identity in the broker. Subscriptions (both non shared and shared) are now identified by username and client_id. #459
 
 == 10.3.1
 * Fixed malformed packet treatment for v5 (connack, puback, pubrec, pubrel, pubcomp). #457

@@ -149,6 +149,10 @@ private:
     std::vector<as::const_buffer> storing_cbs_;
     std::vector<as::const_buffer> sending_cbs_;
     bool bulk_write_ = false;
+    // Set when a write fails. The byte stream is no longer usable after that.
+    // Queued writes complete with an error without touching the next layer.
+    // Reset when the stream is closed.
+    bool write_error_ = false;
 };
 
 } // namespace async_mqtt::detail

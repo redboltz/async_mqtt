@@ -163,6 +163,19 @@ send_op {
             if (release_pid_opt) {
                 a_ep.con_.release_packet_id(*release_pid_opt);
             }
+            if (state == sent) {
+                // Write error (including cancel).
+                // The byte stream is no longer usable.
+                // Close from the top layer, then complete with the error.
+                state = complete;
+                decided_error.emplace(ec);
+                auto ep_copy{ep};
+                async_close(
+                    force_move(ep_copy),
+                    force_move(self)
+                );
+                return;
+            }
             self.complete(ec);
             return;
         }
