@@ -247,7 +247,16 @@ basic_endpoint_impl<Role, PacketIdBytes, NextLayer>::reset_pingreq_send_timer(
                                             BOOST_ASSERT(!ev.get_release_packet_id_if_send_error());
                                             ep->stream_.async_write_packet(
                                                 force_move(ev.get()),
-                                                as::detached
+                                                [ep]
+                                                (
+                                                    error_code const& ec,
+                                                    std::size_t /*bytes_transferred*/
+                                                ) {
+                                                    if (ec) {
+                                                        // close from the top layer on write error
+                                                        async_close(ep, as::detached);
+                                                    }
+                                                }
                                             );
                                         },
                                         [&](auto const&) {

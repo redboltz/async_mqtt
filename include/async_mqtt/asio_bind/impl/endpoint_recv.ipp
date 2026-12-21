@@ -126,8 +126,10 @@ recv_op {
             ASYNC_MQTT_LOG("mqtt_impl", info)
                 << ASYNC_MQTT_ADD_VALUE(address, &a_ep)
                 << "recv error:" << ec.message();
-            if (ec == as::error::operation_aborted) {
+            if (ec == as::error::operation_aborted && state != sent) {
                 // on cancel, not close the connection
+                // except the cancel of the write triggered by recv.
+                // After the write is cancelled, the byte stream is no longer usable.
                 self.complete(
                     ec,
                     force_move(recv_packet)

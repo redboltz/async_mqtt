@@ -27,13 +27,13 @@ list(APPEND check_PROGRAMS
     st_invalid.cpp
     st_offline.cpp
     st_order.cpp
-    st_peer_reset.cpp
     st_pub.cpp
     st_retain.cpp
     st_reqres.cpp
     st_shared_sub.cpp
     st_sub.cpp
     st_will.cpp
+    st_write_error.cpp
 )
 
 if(ASYNC_MQTT_USE_TLS)
