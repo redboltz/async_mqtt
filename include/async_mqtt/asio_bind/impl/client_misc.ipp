@@ -42,26 +42,26 @@ client_impl<Version, NextLayer>::recv_loop(this_type_sp impl) {
                 overload {
                     [&](typename client_type::connack_packet& p) {
                         auto& idx = impl->pid_tim_pv_res_col_.get_pid_idx();
-                        auto it = idx.find(0);
+                        auto it = impl->pid_tim_pv_res_col_.find_waiting(0);
                         if (it != idx.end()) {
                             const_cast<std::optional<packet_variant>&>(it->pv).emplace(p);
-                            it->tim->cancel();
+                            impl->pid_tim_pv_res_col_.notify(it);
                         }
                     },
                     [&](typename client_type::suback_packet& p) {
                         auto& idx = impl->pid_tim_pv_res_col_.get_pid_idx();
-                        auto it = idx.find(p.packet_id());
+                        auto it = impl->pid_tim_pv_res_col_.find_waiting(p.packet_id());
                         if (it != idx.end()) {
                             const_cast<std::optional<packet_variant>&>(it->pv).emplace(p);
-                            it->tim->cancel();
+                            impl->pid_tim_pv_res_col_.notify(it);
                         }
                     },
                     [&](typename client_type::unsuback_packet& p) {
                         auto& idx = impl->pid_tim_pv_res_col_.get_pid_idx();
-                        auto it = idx.find(p.packet_id());
+                        auto it = impl->pid_tim_pv_res_col_.find_waiting(p.packet_id());
                         if (it != idx.end()) {
                             const_cast<std::optional<packet_variant>&>(it->pv).emplace(p);
-                            it->tim->cancel();
+                            impl->pid_tim_pv_res_col_.notify(it);
                         }
                     },
                     [&](typename client_type::publish_packet& p) {
@@ -71,36 +71,36 @@ client_impl<Version, NextLayer>::recv_loop(this_type_sp impl) {
                     },
                     [&](typename client_type::puback_packet& p) {
                         auto& idx = impl->pid_tim_pv_res_col_.get_pid_idx();
-                        auto it = idx.find(p.packet_id());
+                        auto it = impl->pid_tim_pv_res_col_.find_waiting(p.packet_id());
                         if (it != idx.end()) {
                             const_cast<std::optional<typename client_type::puback_packet>&>(
                                 it->res.puback_opt
                             ).emplace(p);
-                            it->tim->cancel();
+                            impl->pid_tim_pv_res_col_.notify(it);
                         }
                     },
                     [&](typename client_type::pubrec_packet& p) {
                         auto& idx = impl->pid_tim_pv_res_col_.get_pid_idx();
-                        auto it = idx.find(p.packet_id());
+                        auto it = impl->pid_tim_pv_res_col_.find_waiting(p.packet_id());
                         if (it != idx.end()) {
                             const_cast<std::optional<typename client_type::pubrec_packet>&>(
                                 it->res.pubrec_opt
                             ).emplace(p);
                             if constexpr (Version == protocol_version::v5) {
                                 if (make_error_code(p.code())) {
-                                    it->tim->cancel();
+                                    impl->pid_tim_pv_res_col_.notify(it);
                                 }
                             }
                         }
                     },
                     [&](typename client_type::pubcomp_packet& p) {
                         auto& idx = impl->pid_tim_pv_res_col_.get_pid_idx();
-                        auto it = idx.find(p.packet_id());
+                        auto it = impl->pid_tim_pv_res_col_.find_waiting(p.packet_id());
                         if (it != idx.end()) {
                             const_cast<std::optional<typename client_type::pubcomp_packet>&>(
                                 it->res.pubcomp_opt
                             ).emplace(p);
-                            it->tim->cancel();
+                            impl->pid_tim_pv_res_col_.notify(it);
                         }
                     },
                     [&](typename client_type::disconnect_packet& p) {

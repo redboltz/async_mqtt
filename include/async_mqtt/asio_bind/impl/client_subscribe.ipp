@@ -20,6 +20,16 @@ subscribe_op {
     this_type_sp cl;
     error_code ec;
     std::optional<typename client_type::subscribe_packet> packet;
+    std::shared_ptr<as::steady_timer> tim = nullptr;
+
+    // Register the element that waits the response before sending the request.
+    // The response could be received before the completion handler of the send
+    // is invoked.
+    void register_response(this_type& a_cl, packet_id_type pid) {
+        tim = std::make_shared<as::steady_timer>(a_cl.ep_.get_executor());
+        tim->expires_at(std::chrono::steady_clock::time_point::max());
+        a_cl.pid_tim_pv_res_col_.get_tim_idx().emplace(pid, tim);
+    }
 
     template <typename Self>
     void operator()(
@@ -32,6 +42,7 @@ subscribe_op {
         }
         auto pid = packet->packet_id();
         auto a_packet{force_move(*packet)};
+        register_response(a_cl, pid);
         a_cl.ep_.async_send(
             force_move(a_packet),
             as::append(
@@ -45,21 +56,32 @@ subscribe_op {
     void operator()(
         Self& self,
         error_code const& ec,
-        packet_id_type pid
+        packet_id_type /* pid */
     ) {
         auto& a_cl{*cl};
+        auto& idx = a_cl.pid_tim_pv_res_col_.get_tim_idx();
         if (ec) {
+            if (tim) {
+                idx.erase(tim);
+            }
             self.complete(ec, std::nullopt);
             return;
         }
-
-        auto tim = std::make_shared<as::steady_timer>(a_cl.ep_.get_executor());
-        tim->expires_at(std::chrono::steady_clock::time_point::max());
-        a_cl.pid_tim_pv_res_col_.get_tim_idx().emplace(pid, tim);
-        tim->async_wait(
+        auto it = idx.find(tim);
+        if (it == idx.end() || it->responded) {
+            // The response has already been received, or
+            // the element has already been cleared by the receive error.
+            // In both cases, waiting the timer is not required.
+            auto a_tim{tim};
+            (*this)(self, error_code{}, force_move(a_tim));
+            return;
+        }
+        // self contains tim. Copy it before self is moved.
+        auto a_tim{tim};
+        a_tim->async_wait(
             as::append(
                 force_move(self),
-                tim
+                a_tim
             )
         );
     }

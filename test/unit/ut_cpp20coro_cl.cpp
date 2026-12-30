@@ -7,6 +7,7 @@
 #include "../common/test_main.hpp"
 #include "../common/global_fixture.hpp"
 
+#include <chrono>
 #include <thread>
 #include <tuple>
 
@@ -2526,6 +2527,529 @@ BOOST_AUTO_TEST_CASE(v311_start_success_deferred) {
         as::detached
     );
     ioc.run();
+}
+
+// The response could be received before the completion handler of the send
+// is invoked. The request must complete in this case too.
+
+namespace {
+
+constexpr std::chrono::milliseconds send_completion_delay{50};
+constexpr std::chrono::seconds early_response_wait_limit{10};
+
+} // anonymous namespace
+
+BOOST_AUTO_TEST_CASE(v311_publish_qos1_early_response) {
+    static constexpr am::protocol_version version = am::protocol_version::v3_1_1;
+    as::io_context ioc;
+    bool finished = false;
+    as::co_spawn(
+        ioc.get_executor(),
+        [&]() -> as::awaitable<void> {
+            auto exe = co_await as::this_coro::executor;
+            auto cl = am::client<version, am::cpp20coro_stub_socket>{
+                // for stub_socket args
+                version,
+                am::force_move(exe)
+            };
+            try {
+                auto connack = am::v3_1_1::connack_packet{
+                    false,   // session_present
+                    am::connect_return_code::accepted
+                };
+                co_await cl.next_layer().emulate_recv(connack, as::use_awaitable);
+
+                auto connack_opt = co_await cl.async_start(
+                    true,             // clean_session
+                    std::uint16_t(0), // keep_alive
+                    "cid1",
+                    as::use_awaitable
+                );
+                BOOST_CHECK(connack_opt);
+                BOOST_TEST(*connack_opt == connack);
+
+                // test scenario
+                // The response is received before the completion handler
+                // of the send is invoked.
+                cl.next_layer().set_send_completion_delay(send_completion_delay);
+                // The second publish reuses the packet_id.
+                for (int i = 0; i != 2; ++i) {
+                    auto pid = *cl.acquire_unique_packet_id();
+                    auto puback = am::v3_1_1::puback_packet{
+                        pid
+                    };
+
+                    auto pubres = co_await(
+                        cl.async_publish(
+                            pid,
+                            "topic1",
+                            "payload1",
+                            am::qos::at_least_once,
+                            as::use_awaitable
+                        )
+                        &&
+                        cl.next_layer().emulate_recv(puback, as::use_awaitable)
+                    );
+                    BOOST_CHECK(pubres.puback_opt);
+                    BOOST_CHECK(!pubres.pubrec_opt);
+                    BOOST_CHECK(!pubres.pubcomp_opt);
+                    BOOST_TEST(*pubres.puback_opt == puback);
+                }
+                cl.next_layer().set_send_completion_delay(std::chrono::milliseconds::zero());
+
+                co_await cl.next_layer().emulate_close(as::use_awaitable);
+                co_await cl.async_close(as::use_awaitable);
+                co_await cl.next_layer().wait_response(as::as_tuple(as::deferred));
+                finished = true;
+            }
+            catch (am::system_error const&) {
+                BOOST_TEST(false);
+            }
+            co_return;
+        },
+        as::detached
+    );
+    // If the response is lost, the request never completes.
+    ioc.run_for(early_response_wait_limit);
+    BOOST_TEST(finished);
+}
+
+BOOST_AUTO_TEST_CASE(v311_publish_qos2_early_response) {
+    static constexpr am::protocol_version version = am::protocol_version::v3_1_1;
+    as::io_context ioc;
+    bool finished = false;
+    as::co_spawn(
+        ioc.get_executor(),
+        [&]() -> as::awaitable<void> {
+            auto exe = co_await as::this_coro::executor;
+            auto cl = am::client<version, am::cpp20coro_stub_socket>{
+                // for stub_socket args
+                version,
+                am::force_move(exe)
+            };
+            try {
+                auto connack = am::v3_1_1::connack_packet{
+                    false,   // session_present
+                    am::connect_return_code::accepted
+                };
+                co_await cl.next_layer().emulate_recv(connack, as::use_awaitable);
+
+                auto connack_opt = co_await cl.async_start(
+                    true,             // clean_session
+                    std::uint16_t(0), // keep_alive
+                    "cid1",
+                    as::use_awaitable
+                );
+                BOOST_CHECK(connack_opt);
+                BOOST_TEST(*connack_opt == connack);
+
+                // test scenario
+                // The response is received before the completion handler
+                // of the send is invoked.
+                cl.next_layer().set_send_completion_delay(send_completion_delay);
+                auto pid = *cl.acquire_unique_packet_id();
+                auto pubrec = am::v3_1_1::pubrec_packet{
+                    pid
+                };
+                auto pubcomp = am::v3_1_1::pubcomp_packet{
+                    pid
+                };
+
+                auto pubres = co_await(
+                    cl.async_publish(
+                        pid,
+                        "topic1",
+                        "payload1",
+                        am::qos::exactly_once,
+                        as::use_awaitable
+                    )
+                    &&
+                    cl.next_layer().emulate_recv(pubrec, as::use_awaitable)
+                    &&
+                    cl.next_layer().emulate_recv(pubcomp, as::use_awaitable)
+                );
+                BOOST_CHECK(!pubres.puback_opt);
+                BOOST_CHECK(pubres.pubrec_opt);
+                BOOST_CHECK(pubres.pubcomp_opt);
+                BOOST_TEST(*pubres.pubrec_opt == pubrec);
+                BOOST_TEST(*pubres.pubcomp_opt == pubcomp);
+                cl.next_layer().set_send_completion_delay(std::chrono::milliseconds::zero());
+
+                co_await cl.next_layer().emulate_close(as::use_awaitable);
+                co_await cl.async_close(as::use_awaitable);
+                co_await cl.next_layer().wait_response(as::as_tuple(as::deferred));
+                finished = true;
+            }
+            catch (am::system_error const&) {
+                BOOST_TEST(false);
+            }
+            co_return;
+        },
+        as::detached
+    );
+    // If the response is lost, the request never completes.
+    ioc.run_for(early_response_wait_limit);
+    BOOST_TEST(finished);
+}
+
+BOOST_AUTO_TEST_CASE(v311_subscribe_early_response) {
+    static constexpr am::protocol_version version = am::protocol_version::v3_1_1;
+    as::io_context ioc;
+    bool finished = false;
+    as::co_spawn(
+        ioc.get_executor(),
+        [&]() -> as::awaitable<void> {
+            auto exe = co_await as::this_coro::executor;
+            auto cl = am::client<version, am::cpp20coro_stub_socket>{
+                // for stub_socket args
+                version,
+                am::force_move(exe)
+            };
+            try {
+                auto connack = am::v3_1_1::connack_packet{
+                    false,   // session_present
+                    am::connect_return_code::accepted
+                };
+                co_await cl.next_layer().emulate_recv(connack, as::use_awaitable);
+
+                auto connack_opt = co_await cl.async_start(
+                    true,             // clean_session
+                    std::uint16_t(0), // keep_alive
+                    "cid1",
+                    as::use_awaitable
+                );
+                BOOST_CHECK(connack_opt);
+                BOOST_TEST(*connack_opt == connack);
+
+                // test scenario
+                // The response is received before the completion handler
+                // of the send is invoked.
+                cl.next_layer().set_send_completion_delay(send_completion_delay);
+                auto pid = *cl.acquire_unique_packet_id();
+                auto suback = am::v3_1_1::suback_packet{
+                    pid,
+                    {am::suback_return_code::success_maximum_qos_2},
+                };
+                std::vector<am::topic_subopts> sub_entry{
+                    {"topic1", am::qos::exactly_once},
+                };
+
+                auto suback_opt = co_await(
+                    cl.async_subscribe(
+                        pid,
+                        sub_entry,
+                        as::use_awaitable
+                    )
+                    &&
+                    cl.next_layer().emulate_recv(suback, as::use_awaitable)
+                );
+                BOOST_CHECK(suback_opt);
+                BOOST_TEST(*suback_opt == suback);
+                cl.next_layer().set_send_completion_delay(std::chrono::milliseconds::zero());
+
+                co_await cl.next_layer().emulate_close(as::use_awaitable);
+                co_await cl.async_close(as::use_awaitable);
+                co_await cl.next_layer().wait_response(as::as_tuple(as::deferred));
+                finished = true;
+            }
+            catch (am::system_error const&) {
+                BOOST_TEST(false);
+            }
+            co_return;
+        },
+        as::detached
+    );
+    // If the response is lost, the request never completes.
+    ioc.run_for(early_response_wait_limit);
+    BOOST_TEST(finished);
+}
+
+BOOST_AUTO_TEST_CASE(v311_unsubscribe_early_response) {
+    static constexpr am::protocol_version version = am::protocol_version::v3_1_1;
+    as::io_context ioc;
+    bool finished = false;
+    as::co_spawn(
+        ioc.get_executor(),
+        [&]() -> as::awaitable<void> {
+            auto exe = co_await as::this_coro::executor;
+            auto cl = am::client<version, am::cpp20coro_stub_socket>{
+                // for stub_socket args
+                version,
+                am::force_move(exe)
+            };
+            try {
+                auto connack = am::v3_1_1::connack_packet{
+                    false,   // session_present
+                    am::connect_return_code::accepted
+                };
+                co_await cl.next_layer().emulate_recv(connack, as::use_awaitable);
+
+                auto connack_opt = co_await cl.async_start(
+                    true,             // clean_session
+                    std::uint16_t(0), // keep_alive
+                    "cid1",
+                    as::use_awaitable
+                );
+                BOOST_CHECK(connack_opt);
+                BOOST_TEST(*connack_opt == connack);
+
+                // test scenario
+                // The response is received before the completion handler
+                // of the send is invoked.
+                cl.next_layer().set_send_completion_delay(send_completion_delay);
+                auto pid = *cl.acquire_unique_packet_id();
+                auto unsuback = am::v3_1_1::unsuback_packet{
+                    pid
+                };
+                std::vector<am::topic_sharename> unsub_entry{
+                    "topic1",
+                };
+
+                auto unsuback_opt = co_await(
+                    cl.async_unsubscribe(
+                        pid,
+                        unsub_entry,
+                        as::use_awaitable
+                    )
+                    &&
+                    cl.next_layer().emulate_recv(unsuback, as::use_awaitable)
+                );
+                BOOST_CHECK(unsuback_opt);
+                BOOST_TEST(*unsuback_opt == unsuback);
+                cl.next_layer().set_send_completion_delay(std::chrono::milliseconds::zero());
+
+                co_await cl.next_layer().emulate_close(as::use_awaitable);
+                co_await cl.async_close(as::use_awaitable);
+                co_await cl.next_layer().wait_response(as::as_tuple(as::deferred));
+                finished = true;
+            }
+            catch (am::system_error const&) {
+                BOOST_TEST(false);
+            }
+            co_return;
+        },
+        as::detached
+    );
+    // If the response is lost, the request never completes.
+    ioc.run_for(early_response_wait_limit);
+    BOOST_TEST(finished);
+}
+
+BOOST_AUTO_TEST_CASE(v5_publish_qos1_early_response) {
+    static constexpr am::protocol_version version = am::protocol_version::v5;
+    as::io_context ioc;
+    bool finished = false;
+    as::co_spawn(
+        ioc.get_executor(),
+        [&]() -> as::awaitable<void> {
+            auto exe = co_await as::this_coro::executor;
+            auto cl = am::client<version, am::cpp20coro_stub_socket>{
+                // for stub_socket args
+                version,
+                am::force_move(exe)
+            };
+            try {
+                auto connack = am::v5::connack_packet{
+                    false,   // session_present
+                    am::connect_reason_code::success
+                };
+                co_await cl.next_layer().emulate_recv(connack, as::use_awaitable);
+
+                auto connack_opt = co_await cl.async_start(
+                    true,             // clean_start
+                    std::uint16_t(0), // keep_alive
+                    "cid1",
+                    as::use_awaitable
+                );
+                BOOST_CHECK(connack_opt);
+                BOOST_TEST(*connack_opt == connack);
+
+                // test scenario
+                // The response is received before the completion handler
+                // of the send is invoked.
+                cl.next_layer().set_send_completion_delay(send_completion_delay);
+                // The second publish reuses the packet_id.
+                for (int i = 0; i != 2; ++i) {
+                    auto pid = *cl.acquire_unique_packet_id();
+                    auto puback = am::v5::puback_packet{
+                        pid
+                    };
+
+                    auto pubres = co_await(
+                        cl.async_publish(
+                            pid,
+                            "topic1",
+                            "payload1",
+                            am::qos::at_least_once,
+                            as::use_awaitable
+                        )
+                        &&
+                        cl.next_layer().emulate_recv(puback, as::use_awaitable)
+                    );
+                    BOOST_CHECK(pubres.puback_opt);
+                    BOOST_CHECK(!pubres.pubrec_opt);
+                    BOOST_CHECK(!pubres.pubcomp_opt);
+                    BOOST_TEST(*pubres.puback_opt == puback);
+                }
+                cl.next_layer().set_send_completion_delay(std::chrono::milliseconds::zero());
+
+                co_await cl.next_layer().emulate_close(as::use_awaitable);
+                co_await cl.async_close(as::use_awaitable);
+                co_await cl.next_layer().wait_response(as::as_tuple(as::deferred));
+                finished = true;
+            }
+            catch (am::system_error const&) {
+                BOOST_TEST(false);
+            }
+            co_return;
+        },
+        as::detached
+    );
+    // If the response is lost, the request never completes.
+    ioc.run_for(early_response_wait_limit);
+    BOOST_TEST(finished);
+}
+
+BOOST_AUTO_TEST_CASE(v5_publish_qos1_send_error) {
+    static constexpr am::protocol_version version = am::protocol_version::v5;
+    as::io_context ioc;
+    bool finished = false;
+    as::co_spawn(
+        ioc.get_executor(),
+        [&]() -> as::awaitable<void> {
+            auto exe = co_await as::this_coro::executor;
+            auto cl = am::client<version, am::cpp20coro_stub_socket>{
+                // for stub_socket args
+                version,
+                am::force_move(exe)
+            };
+            try {
+                auto connack = am::v5::connack_packet{
+                    false,   // session_present
+                    am::connect_reason_code::success
+                };
+                co_await cl.next_layer().emulate_recv(connack, as::use_awaitable);
+
+                auto connack_opt = co_await cl.async_start(
+                    true,             // clean_start
+                    std::uint16_t(0), // keep_alive
+                    "cid1",
+                    as::use_awaitable
+                );
+                BOOST_CHECK(connack_opt);
+                BOOST_TEST(*connack_opt == connack);
+
+                // test scenario
+                // The element that waits the response is registered before
+                // the send, and it is removed by the send error.
+                cl.next_layer().set_send_error_code(
+                    make_error_code(
+                        am::errc::connection_reset
+                    )
+                );
+                auto pid = *cl.acquire_unique_packet_id();
+                auto [ec, pubres] = co_await
+                    cl.async_publish(
+                        pid,
+                        "topic1",
+                        "payload1",
+                        am::qos::at_least_once,
+                        as::as_tuple(as::use_awaitable)
+                    );
+                BOOST_TEST(ec == am::errc::connection_reset);
+
+                BOOST_CHECK(!pubres.puback_opt);
+                BOOST_CHECK(!pubres.pubrec_opt);
+                BOOST_CHECK(!pubres.pubcomp_opt);
+
+                co_await cl.next_layer().emulate_close(as::use_awaitable);
+                co_await cl.async_close(as::use_awaitable);
+                co_await cl.next_layer().wait_response(as::as_tuple(as::deferred));
+                finished = true;
+            }
+            catch (am::system_error const&) {
+                BOOST_TEST(false);
+            }
+            co_return;
+        },
+        as::detached
+    );
+    // If the response is lost, the request never completes.
+    ioc.run_for(early_response_wait_limit);
+    BOOST_TEST(finished);
+}
+
+BOOST_AUTO_TEST_CASE(v5_publish_qos1_recv_error_before_send_completion) {
+    static constexpr am::protocol_version version = am::protocol_version::v5;
+    as::io_context ioc;
+    bool finished = false;
+    as::co_spawn(
+        ioc.get_executor(),
+        [&]() -> as::awaitable<void> {
+            auto exe = co_await as::this_coro::executor;
+            auto cl = am::client<version, am::cpp20coro_stub_socket>{
+                // for stub_socket args
+                version,
+                am::force_move(exe)
+            };
+            try {
+                auto connack = am::v5::connack_packet{
+                    false,   // session_present
+                    am::connect_reason_code::success
+                };
+                co_await cl.next_layer().emulate_recv(connack, as::use_awaitable);
+
+                auto connack_opt = co_await cl.async_start(
+                    true,             // clean_start
+                    std::uint16_t(0), // keep_alive
+                    "cid1",
+                    as::use_awaitable
+                );
+                BOOST_CHECK(connack_opt);
+                BOOST_TEST(*connack_opt == connack);
+
+                // test scenario
+                // The receive error happens before the completion handler
+                // of the send is invoked.
+                cl.next_layer().set_send_completion_delay(send_completion_delay);
+                auto pid = *cl.acquire_unique_packet_id();
+                am::error_code ec;
+                co_await(
+                    [&]() -> as::awaitable<void> {
+                        auto [pub_ec, pubres] = co_await
+                            cl.async_publish(
+                                pid,
+                                "topic1",
+                                "payload1",
+                                am::qos::at_least_once,
+                                as::as_tuple(as::use_awaitable)
+                            );
+                        ec = pub_ec;
+                        BOOST_CHECK(!pubres.puback_opt);
+                        BOOST_CHECK(!pubres.pubrec_opt);
+                        BOOST_CHECK(!pubres.pubcomp_opt);
+                    }()
+                    &&
+                    cl.next_layer().emulate_close(as::use_awaitable)
+                );
+                BOOST_TEST(ec == as::error::operation_aborted);
+                cl.next_layer().set_send_completion_delay(std::chrono::milliseconds::zero());
+
+                co_await cl.next_layer().emulate_close(as::use_awaitable);
+                co_await cl.async_close(as::use_awaitable);
+                co_await cl.next_layer().wait_response(as::as_tuple(as::deferred));
+                finished = true;
+            }
+            catch (am::system_error const&) {
+                BOOST_TEST(false);
+            }
+            co_return;
+        },
+        as::detached
+    );
+    // If the response is lost, the request never completes.
+    ioc.run_for(early_response_wait_limit);
+    BOOST_TEST(finished);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

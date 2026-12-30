@@ -549,6 +549,8 @@ BOOST_AUTO_TEST_CASE(sub_send_error_v5) {
                 BOOST_TEST(ec == as::error::operation_aborted);
                 // check pid is released
                 BOOST_TEST(ep.register_packet_id(pid));
+                // check the endpoint is closed by the send error
+                BOOST_TEST(!ep.lowest_layer().is_open());
                 co_await ep.async_close(as::deferred);
                 co_await ep.next_layer().wait_response(as::as_tuple(as::deferred));
             }
@@ -614,6 +616,8 @@ BOOST_AUTO_TEST_CASE(unsub_send_error_v5) {
                 BOOST_TEST(ec == as::error::operation_aborted);
                 // check pid is released
                 BOOST_TEST(ep.register_packet_id(pid));
+                // check the endpoint is closed by the send error
+                BOOST_TEST(!ep.lowest_layer().is_open());
                 co_await ep.async_close(as::deferred);
                 co_await ep.next_layer().wait_response(as::as_tuple(as::deferred));
             }
@@ -679,6 +683,8 @@ BOOST_AUTO_TEST_CASE(pub_send_error_v5) {
                 BOOST_TEST(ec == as::error::operation_aborted);
                 // check pid is released
                 BOOST_TEST(ep.register_packet_id(pid));
+                // check the endpoint is closed by the send error
+                BOOST_TEST(!ep.lowest_layer().is_open());
                 co_await ep.async_close(as::deferred);
                 co_await ep.next_layer().wait_response(as::as_tuple(as::deferred));
             }
@@ -1999,7 +2005,10 @@ BOOST_AUTO_TEST_CASE(bulk_write_close) {
                     );
                 auto [ec2] = ec2t;
                 BOOST_TEST(ec1 == am::errc::connection_reset);
-                BOOST_TEST(ec2 == am::errc::connection_reset);
+                // The endpoint is closed by the first send error.
+                // So the second send is rejected because of disconnected.
+                BOOST_TEST(ec2 == am::mqtt_error::packet_not_allowed_to_send);
+                BOOST_TEST(!ep.lowest_layer().is_open());
 
                 co_await ep.async_close(as::deferred);
                 co_await ep.next_layer().wait_response(as::as_tuple(as::deferred));
