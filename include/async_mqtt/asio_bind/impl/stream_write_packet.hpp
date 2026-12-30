@@ -56,7 +56,7 @@ struct stream_impl<NextLayer>::stream_write_packet_op {
         } break;
         case write: {
             a_strm.write_queue_.start_work();
-            if (a_strm.lowest_layer().is_open()) {
+            if (a_strm.lowest_layer().is_open() && !a_strm.write_error_) {
                 state = complete;
                 auto& a_packet{*packet};
                 if constexpr (
@@ -89,7 +89,7 @@ struct stream_impl<NextLayer>::stream_write_packet_op {
         } break;
         case bulk_write: {
             a_strm.write_queue_.start_work();
-            if (a_strm.lowest_layer().is_open()) {
+            if (a_strm.lowest_layer().is_open() && !a_strm.write_error_) {
                 state = complete;
                 if (a_strm.storing_cbs_.empty()) {
                     auto& a_size{size};
@@ -147,6 +147,15 @@ struct stream_impl<NextLayer>::stream_write_packet_op {
     ) {
         auto& a_strm{*strm};
         if (ec) {
+            // After a failed write (including a cancelled one), the byte stream is
+            // no longer usable. In addition, asio waits for the reactor before writing
+            // to the socket again, and a reset socket reports no further edge-triggered
+            // events, so queued writes would never complete.
+            // Mark the stream so that queued writes fail with connection_reset
+            // without touching the next layer.
+            // Closing is the responsibility of the caller. It is done from the top
+            // layer by async_close().
+            a_strm.write_error_ = true;
             a_strm.write_queue_.stop_work();
             as::post(
                 a_strm.get_executor(),

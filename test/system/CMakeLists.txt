@@ -33,6 +33,7 @@ list(APPEND check_PROGRAMS
     st_shared_sub.cpp
     st_sub.cpp
     st_will.cpp
+    st_write_error.cpp
 )
 
 if(ASYNC_MQTT_USE_TLS)
@@ -68,6 +69,7 @@ endif()
 foreach(source_file ${check_PROGRAMS})
     get_filename_component(source_file_we ${source_file} NAME_WE)
     add_executable(${source_file_we} ${source_file})
+    target_include_directories(${source_file_we} PRIVATE ../../tool/include)
     target_link_libraries(${source_file_we} async_mqtt_iface)
     target_compile_definitions(
         ${source_file_we}
