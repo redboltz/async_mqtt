@@ -1573,7 +1573,7 @@ private:
                                 e.topic(),
                                 [&](retain_type const& r) {
                                     retain_deliver.emplace_back(
-                                        [&publish_proc, &r, qos_value = e.opts().get_qos(), sid]
+                                        [&publish_proc, r, qos_value = e.opts().get_qos(), sid]
                                         () -> as::awaitable<void>{
                                             co_await publish_proc(r, qos_value, sid);
                                             co_return;
@@ -1642,7 +1642,7 @@ private:
                                     e.topic(),
                                     [&](retain_type const& r) {
                                         retain_deliver.emplace_back(
-                                            [&publish_proc, &r, qos_value = e.opts().get_qos(), sid]
+                                            [&publish_proc, r, qos_value = e.opts().get_qos(), sid]
                                             () -> as::awaitable<void>{
                                                 co_await publish_proc(r, qos_value, sid);
                                                 co_return;

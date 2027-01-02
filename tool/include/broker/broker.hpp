@@ -1573,7 +1573,7 @@ private:
                                 e.topic(),
                                 [&](retain_type const& r) {
                                     retain_deliver.emplace_back(
-                                        [&publish_proc, &r, qos_value = e.opts().get_qos(), sid] {
+                                        [&publish_proc, r, qos_value = e.opts().get_qos(), sid] {
                                             publish_proc(r, qos_value, sid);
                                         }
                                     );
@@ -1640,7 +1640,7 @@ private:
                                     e.topic(),
                                     [&](retain_type const& r) {
                                         retain_deliver.emplace_back(
-                                            [&publish_proc, &r, qos_value = e.opts().get_qos(), sid] {
+                                            [&publish_proc, r, qos_value = e.opts().get_qos(), sid] {
                                                 publish_proc(r, qos_value, sid);
                                             }
                                         );
