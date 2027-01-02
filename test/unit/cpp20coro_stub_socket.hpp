@@ -7,6 +7,7 @@
 #if !defined(ASYNC_MQTT_CPP20CORO_STUB_SOCKET_HPP)
 #define ASYNC_MQTT_CPP20CORO_STUB_SOCKET_HPP
 
+#include <chrono>
 #include <deque>
 
 #include <boost/asio.hpp>
@@ -60,6 +61,14 @@ struct cpp20coro_basic_stub_socket {
 
     void set_send_error_code(error_code ec) {
         send_ec_ = ec;
+    }
+
+    // Delay the completion of the write.
+    // The written packet is visible to the peer (wait_response()) immediately.
+    // It emulates that the response is received before the completion handler
+    // of the write is invoked.
+    void set_send_completion_delay(std::chrono::milliseconds delay) {
+        send_completion_delay_ = delay;
     }
 
     template <typename T, typename CompletionToken>
@@ -192,6 +201,12 @@ struct cpp20coro_basic_stub_socket {
 
     template <typename ConstBufferSequence>
     struct async_write_some_op {
+        async_write_some_op(
+            this_type& socket,
+            ConstBufferSequence const& buffers
+        ): socket{socket}, buffers{buffers}
+        {}
+
         this_type& socket;
         ConstBufferSequence buffers;
 
@@ -219,13 +234,39 @@ struct cpp20coro_basic_stub_socket {
                     packet_begin = packet_end;
                 }
             }
+            size = std::size_t(dis);
+            if (socket.send_completion_delay_ == std::chrono::milliseconds::zero()) {
+                finish(self);
+            }
+            else {
+                auto& a_socket{socket};
+                a_socket.tim_send_completion_.expires_after(a_socket.send_completion_delay_);
+                a_socket.tim_send_completion_.async_wait(
+                    force_move(self)
+                );
+            }
+        }
+
+        template <typename Self>
+        void operator()(
+            Self& self,
+            error_code const& /* ec */
+        ) {
+            finish(self);
+        }
+
+    private:
+        template <typename Self>
+        void finish(Self& self) {
             if (socket.send_ec_) {
                 self.complete(socket.send_ec_, 0);
             }
             else {
-                self.complete(error_code{}, std::size_t(dis));
+                self.complete(error_code{}, size);
             }
         }
+
+        std::size_t size = 0;
     };
 
     template <typename MutableBufferSequence, typename CompletionToken>
@@ -321,6 +362,8 @@ private:
     channel_t ch_recv_{exe_, 1024};
     channel_t ch_send_{exe_, 1024};
     error_code send_ec_;
+    std::chrono::milliseconds send_completion_delay_ = std::chrono::milliseconds::zero();
+    as::steady_timer tim_send_completion_{exe_};
 };
 
 using cpp20coro_stub_socket = cpp20coro_basic_stub_socket<2>;

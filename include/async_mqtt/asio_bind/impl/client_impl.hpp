@@ -329,6 +329,11 @@ private:
             std::shared_ptr<as::steady_timer> tim;
             std::optional<packet_variant> pv;
             typename client_type::pubres_type res;
+            // Set when the response is received.
+            // The element is registered before the request is sent.
+            // So the response could be received before the timer starts waiting.
+            // In this case, cancelling the timer has no effect.
+            bool responded = false;
         };
 
         struct tag_pid {};
@@ -340,6 +345,24 @@ private:
         auto& get_tim_idx() {
             return elems.template get<tag_tim>();
         }
+        // Find the element that is waiting for the response of pid.
+        // The packet_id could be reused just after the response is received.
+        // So the responded element and the waiting element that have the same
+        // packet_id could exist at the same time.
+        auto find_waiting(packet_id_type pid) {
+            auto& idx = get_pid_idx();
+            auto [it, end] = idx.equal_range(pid);
+            for (; it != end; ++it) {
+                if (!it->responded) return it;
+            }
+            return idx.end();
+        }
+        // Notify that the response is received.
+        template <typename Iterator>
+        void notify(Iterator it) {
+            const_cast<bool&>(it->responded) = true;
+            it->tim->cancel();
+        }
         void clear() {
             for (auto& elem : elems) {
                 const_cast<as::steady_timer&>(*elem.tim).cancel();
@@ -349,7 +372,7 @@ private:
         using mi_elem_type = mi::multi_index_container<
             elem_type,
             mi::indexed_by<
-                mi::ordered_unique<
+                mi::ordered_non_unique<
                     mi::tag<tag_pid>,
                     mi::key<&elem_type::pid>
                 >,
