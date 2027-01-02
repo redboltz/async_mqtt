@@ -9,6 +9,7 @@
 #include "../common/global_fixture.hpp"
 
 #include <chrono>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
@@ -57,6 +58,9 @@ constexpr std::size_t num_of_publishes = 8;
 // Some platforms (e.g. macOS) accept much more bytes than the socket buffer
 // sizes set by the test. The payload must be larger than that.
 constexpr std::size_t stall_payload_size = 64 * 1024 * 1024;
+
+// The interval of emitting the cancel until the stalled send completes.
+constexpr auto cancel_interval = 50ms;
 
 // Closing the TLS layer waits for the shutdown timeout at most.
 // wss has two layers to wait for.
@@ -434,12 +438,29 @@ void ep_cancel_send() {
 
     auto runner = std::async(std::launch::async, [&] { ioc.run(); });
     std::this_thread::sleep_for(200ms);
+    // A cancel that is emitted while the send is not waiting for the socket is
+    // ignored. e.g.) The WebSocket layer writes a message as multiple frames.
+    // If the cancel is emitted between the frames that are written without
+    // stalling, nothing is cancelled.
+    // So the cancel is emitted repeatedly until the send completes.
+    as::steady_timer tim_cancel{ioc};
+    std::function<void()> emit_cancel =
+        [&] {
+            if (cancelled_done) return;
+            sig.emit(as::cancellation_type::terminal);
+            tim_cancel.expires_after(cancel_interval);
+            tim_cancel.async_wait(
+                [&](am::error_code const&) {
+                    emit_cancel();
+                }
+            );
+        };
     as::post(
         ioc,
         [&] {
             BOOST_TEST(!cancelled_done);
             BOOST_TEST(queued_completed == 0U);
-            sig.emit(as::cancellation_type::terminal);
+            emit_cancel();
         }
     );
 
